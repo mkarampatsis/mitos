@@ -32,28 +32,41 @@ PAGE_LIMIT = int(os.getenv("DIGIGOV_PAGE_LIMIT", "1000"))
 DETAIL_DELAY = float(os.getenv("DIGIGOV_DETAIL_DELAY", "0.05"))
 TIMEOUT = float(os.getenv("DIGIGOV_TIMEOUT", "30"))
 
-logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s")
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"), format="%(asctime)s %(levelname)s %(message)s"
+)
 logger = logging.getLogger("digigov_sync")
 
 
 def make_session() -> requests.Session:
     session = requests.Session()
-    retry = Retry(total=5, connect=5, read=5, backoff_factor=1,
-                  status_forcelist=(429, 500, 502, 503, 504),
-                  allowed_methods=frozenset(["GET"]))
+    retry = Retry(
+        total=5,
+        connect=5,
+        read=5,
+        backoff_factor=1,
+        status_forcelist=(429, 500, 502, 503, 504),
+        allowed_methods=frozenset(["GET"]),
+    )
     session.mount("https://", HTTPAdapter(max_retries=retry))
     session.mount("http://", HTTPAdapter(max_retries=retry))
     return session
 
 
-def fetch_service_index(session: requests.Session) -> tuple[list[dict[str, Any]], int | None]:
+def fetch_service_index(
+    session: requests.Session,
+) -> tuple[list[dict[str, Any]], int | None]:
     """Read every page. The first response's total is used as a completeness check."""
     all_rows: list[dict[str, Any]] = []
     seen_ids: set[str] = set()
     expected_total: int | None = None
     page = 1
     while True:
-        response = session.get(f"{API_BASE}/services", params={"page": page, "limit": PAGE_LIMIT}, timeout=TIMEOUT)
+        response = session.get(
+            f"{API_BASE}/services",
+            params={"page": page, "limit": PAGE_LIMIT},
+            timeout=TIMEOUT,
+        )
         response.raise_for_status()
         body = response.json()
         if body.get("success") is False or not isinstance(body.get("data"), list):
@@ -76,17 +89,23 @@ def fetch_service_index(session: requests.Session) -> tuple[list[dict[str, Any]]
             break
         page = int(next_page)
     if expected_total is not None and len(all_rows) < expected_total:
-        raise RuntimeError(f"Incomplete index: fetched {len(all_rows)} of reported {expected_total}; no deletions will be inferred")
+        raise RuntimeError(
+            f"Incomplete index: fetched {len(all_rows)} of reported {expected_total}; no deletions will be inferred"
+        )
     return all_rows, expected_total
 
 
 def canonical_hash(value: Any) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    encoded = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str
+    ).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
 
 def fetch_detail(session: requests.Session, service_id: str) -> dict[str, Any]:
-    response = session.get(f"{API_BASE}/services-extended/{service_id}", timeout=TIMEOUT)
+    response = session.get(
+        f"{API_BASE}/services-extended/{service_id}", timeout=TIMEOUT
+    )
     response.raise_for_status()
     body = response.json()
     if not isinstance(body, dict) or body.get("success") is False:
@@ -102,22 +121,32 @@ def fetch_detail(session: requests.Session, service_id: str) -> dict[str, Any]:
     return detail
 
 
-def log_change(changes: Any, *, service_id: str, change: str, status: str,
-               old_hash: str | None = None, new_hash: str | None = None,
-               old_data: Any = None, new_data: Any = None, run_id: str) -> None:
+def log_change(
+    changes: Any,
+    *,
+    service_id: str,
+    change: str,
+    status: str,
+    old_hash: str | None = None,
+    new_hash: str | None = None,
+    old_data: Any = None,
+    new_data: Any = None,
+    run_id: str,
+) -> None:
     now = datetime.now(timezone.utc)
-    changes.insert_one({
-        "service_id": service_id,
-        "change": change,  # new | updated | deleted
-        "status": status,  # active | deleted
-        "at": now,
-        "at_utc": now.isoformat(),
-        "run_id": run_id,
-        "old_hash": old_hash,
-        "new_hash": new_hash,
-        "old_data": old_data,
-        "new_data": new_data,
-    })
+    # add cooment in order not to save to collection because of size limit to atlas
+    # changes.insert_one({
+    #     "service_id": service_id,
+    #     "change": change,  # new | updated | deleted
+    #     "status": status,  # active | deleted
+    #     "at": now,
+    #     "at_utc": now.isoformat(),
+    #     "run_id": run_id,
+    #     "old_hash": old_hash,
+    #     "new_hash": new_hash,
+    #     "old_data": old_data,
+    #     "new_data": new_data,
+    # })
 
 
 def synchronize() -> dict[str, int]:
@@ -135,7 +164,11 @@ def synchronize() -> dict[str, int]:
 
         index_rows, expected_total = fetch_service_index(session)
         stats["fetched"] = len(index_rows)
-        logger.info("Index complete: %s services (reported total: %s)", len(index_rows), expected_total)
+        logger.info(
+            "Index complete: %s services (reported total: %s)",
+            len(index_rows),
+            expected_total,
+        )
         fetched_ids: set[str] = set()
 
         for position, index_row in enumerate(index_rows, start=1):
@@ -149,28 +182,69 @@ def synchronize() -> dict[str, int]:
             previous = services.find_one({"service_id": service_id})
             now = datetime.now(timezone.utc)
             if previous is None:
-                services.replace_one({"service_id": service_id}, {
-                    **document, "content_hash": digest, "sync_status": "active",
-                    "first_seen_at": now, "last_seen_at": now, "last_run_id": run_id,
-                }, upsert=True)
-                log_change(changes, service_id=service_id, change="new", status="active",
-                           new_hash=digest, new_data=document, run_id=run_id)
+                services.replace_one(
+                    {"service_id": service_id},
+                    {
+                        **document,
+                        "content_hash": digest,
+                        "sync_status": "active",
+                        "first_seen_at": now,
+                        "last_seen_at": now,
+                        "last_run_id": run_id,
+                    },
+                    upsert=True,
+                )
+                log_change(
+                    changes,
+                    service_id=service_id,
+                    change="new",
+                    status="active",
+                    new_hash=digest,
+                    new_data=document,
+                    run_id=run_id,
+                )
                 stats["new"] += 1
-            elif previous.get("content_hash") != digest or previous.get("sync_status") == "deleted":
-                services.replace_one({"service_id": service_id}, {
-                    **document, "content_hash": digest, "sync_status": "active",
-                    "first_seen_at": previous.get("first_seen_at", now),
-                    "last_seen_at": now, "last_run_id": run_id,
-                }, upsert=True)
-                log_change(changes, service_id=service_id, change="updated", status="active",
-                           old_hash=previous.get("content_hash"), new_hash=digest,
-                           old_data={k: v for k, v in previous.items() if not k.startswith("_")},
-                           new_data=document, run_id=run_id)
+            elif (
+                previous.get("content_hash") != digest
+                or previous.get("sync_status") == "deleted"
+            ):
+                services.replace_one(
+                    {"service_id": service_id},
+                    {
+                        **document,
+                        "content_hash": digest,
+                        "sync_status": "active",
+                        "first_seen_at": previous.get("first_seen_at", now),
+                        "last_seen_at": now,
+                        "last_run_id": run_id,
+                    },
+                    upsert=True,
+                )
+                log_change(
+                    changes,
+                    service_id=service_id,
+                    change="updated",
+                    status="active",
+                    old_hash=previous.get("content_hash"),
+                    new_hash=digest,
+                    old_data={
+                        k: v for k, v in previous.items() if not k.startswith("_")
+                    },
+                    new_data=document,
+                    run_id=run_id,
+                )
                 stats["updated"] += 1
             else:
-                services.update_one({"service_id": service_id}, {"$set": {
-                    "last_seen_at": now, "last_run_id": run_id, "index": index_row,
-                }})
+                services.update_one(
+                    {"service_id": service_id},
+                    {
+                        "$set": {
+                            "last_seen_at": now,
+                            "last_run_id": run_id,
+                            "index": index_row,
+                        }
+                    },
+                )
                 stats["unchanged"] += 1
             if position % 100 == 0 or position == len(index_rows):
                 logger.info("Fetched details %s/%s", position, len(index_rows))
@@ -178,15 +252,30 @@ def synchronize() -> dict[str, int]:
                 time.sleep(DETAIL_DELAY)
 
         # Only infer deletion after every current ID's extended details were fetched.
-        for previous in services.find({"sync_status": {"$ne": "deleted"}}, {"service_id": 1, "content_hash": 1}):
+        for previous in services.find(
+            {"sync_status": {"$ne": "deleted"}}, {"service_id": 1, "content_hash": 1}
+        ):
             service_id = str(previous["service_id"])
             if service_id not in fetched_ids:
                 now = datetime.now(timezone.utc)
-                services.update_one({"service_id": service_id}, {"$set": {
-                    "sync_status": "deleted", "deleted_at": now, "last_run_id": run_id,
-                }})
-                log_change(changes, service_id=service_id, change="deleted", status="deleted",
-                           old_hash=previous.get("content_hash"), run_id=run_id)
+                services.update_one(
+                    {"service_id": service_id},
+                    {
+                        "$set": {
+                            "sync_status": "deleted",
+                            "deleted_at": now,
+                            "last_run_id": run_id,
+                        }
+                    },
+                )
+                log_change(
+                    changes,
+                    service_id=service_id,
+                    change="deleted",
+                    status="deleted",
+                    old_hash=previous.get("content_hash"),
+                    run_id=run_id,
+                )
                 stats["deleted"] += 1
         logger.info("Run %s finished: %s", run_id, stats)
         return stats
