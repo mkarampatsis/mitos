@@ -134,19 +134,20 @@ def log_change(
     run_id: str,
 ) -> None:
     now = datetime.now(timezone.utc)
-    # add cooment in order not to save to collection because of size limit to atlas
-    # changes.insert_one({
-    #     "service_id": service_id,
-    #     "change": change,  # new | updated | deleted
-    #     "status": status,  # active | deleted
-    #     "at": now,
-    #     "at_utc": now.isoformat(),
-    #     "run_id": run_id,
-    #     "old_hash": old_hash,
-    #     "new_hash": new_hash,
-    #     "old_data": old_data,
-    #     "new_data": new_data,
-    # })
+    changes.insert_one(
+        {
+            "service_id": service_id,
+            "change": change,  # new | updated | deleted
+            "status": status,  # active | deleted
+            "at": now,
+            "at_utc": now.isoformat(),
+            "run_id": run_id,
+            "old_hash": old_hash,
+            "new_hash": new_hash,
+            "old_data": old_data,
+            "new_data": new_data,
+        }
+    )
 
 
 def synchronize() -> dict[str, int]:
@@ -159,7 +160,8 @@ def synchronize() -> dict[str, int]:
         services = client[DB_NAME][SERVICES_COLLECTION]
         changes = client[DB_NAME][CHANGES_COLLECTION]
         # An index is a convenient lookup key; the service id remains in the document too.
-        services.create_index("service_id", unique=True)
+        # Form Markos CosmosDB does not support unique indexes, so we cannot enforce uniqueness here.
+        # services.create_index("service_id", unique=True)
         changes.create_index([("service_id", 1), ("at", -1)])
 
         index_rows, expected_total = fetch_service_index(session)
